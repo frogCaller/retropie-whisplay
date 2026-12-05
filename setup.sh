@@ -139,6 +139,7 @@ cat > "$SRC_DIR/whisplay-lcd.c" <<'EOF'
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
+#include <dirent.h>
 
 #define PIN_RST   4
 #define PIN_BTN   17
@@ -240,9 +241,79 @@ static long ms_since(const struct timespec *t0) {
   return (now.tv_sec - t0->tv_sec) * 1000L + (now.tv_nsec - t0->tv_nsec) / 1000000L;
 }
 
+// ---- quitting the running game
+// RetroPie starts a game as: sh -c runcommand.sh -> bash runcommand.sh -> emulator.
+// Stop only what runs *under* runcommand (the emulator), never runcommand itself;
+// killing runcommand first leaves the emulator running in the background.
+
+#define MAX_PROCS 4096
+
+static int read_ppid(int pid) {
+  char path[64], buf[512];
+  snprintf(path, sizeof path, "/proc/%d/stat", pid);
+  FILE *f = fopen(path, "r");
+  if (!f) return -1;
+  size_t n = fread(buf, 1, sizeof buf - 1, f);
+  fclose(f);
+  buf[n] = 0;
+  char *p = strrchr(buf, ')');  // the process name can contain spaces
+  int ppid = -1;
+  if (!p || sscanf(p + 1, " %*c %d", &ppid) != 1) return -1;
+  return ppid;
+}
+
+static int is_runcommand(int pid) {
+  char path[64], buf[1024];
+  snprintf(path, sizeof path, "/proc/%d/cmdline", pid);
+  FILE *f = fopen(path, "r");
+  if (!f) return 0;
+  size_t n = fread(buf, 1, sizeof buf - 1, f);
+  fclose(f);
+  for (size_t i = 0; i < n; i++) if (!buf[i]) buf[i] = ' ';
+  buf[n] = 0;
+  return strstr(buf, "runcommand.sh") != NULL;
+}
+
 static void quit_game(void) {
-  // Stop whatever RetroPie's runcommand launched; EmulationStation keeps running.
-  if (system("for p in $(pgrep -f '[r]uncommand.sh'); do pkill -TERM -P \"$p\"; done") != 0) {}
+  static int pids[MAX_PROCS], ppids[MAX_PROCS], launcher[MAX_PROCS], victims[MAX_PROCS], vparent[MAX_PROCS];
+  int count = 0, nvict = 0;
+
+  DIR *d = opendir("/proc");
+  if (!d) return;
+  struct dirent *e;
+  while ((e = readdir(d)) && count < MAX_PROCS) {
+    int pid = atoi(e->d_name);
+    if (pid <= 0) continue;
+    pids[count] = pid;
+    ppids[count] = read_ppid(pid);
+    launcher[count] = is_runcommand(pid);
+    count++;
+  }
+  closedir(d);
+
+  for (int i = 0; i < count; i++) {
+    if (launcher[i]) continue;
+    // Walk up the parents: anything below a runcommand process is part of the game.
+    int ppid = ppids[i];
+    for (int depth = 0; ppid > 1 && depth < 32; depth++) {
+      int j;
+      for (j = 0; j < count && pids[j] != ppid; j++) {}
+      if (j == count) break;
+      if (launcher[j]) { victims[nvict] = pids[i]; vparent[nvict++] = ppids[i]; break; }
+      ppid = ppids[j];
+    }
+  }
+  if (!nvict) return;
+
+  for (int i = 0; i < nvict; i++) kill(victims[i], SIGTERM);
+  // Give it 3 s to close cleanly (RetroArch saves SRAM on exit), then force it,
+  // in a child process so the screen keeps updating meanwhile.
+  if (fork() == 0) {
+    sleep(3);
+    for (int i = 0; i < nvict; i++)
+      if (read_ppid(victims[i]) == vparent[i]) kill(victims[i], SIGKILL);  // same process, still stuck
+    _exit(0);
+  }
 }
 
 static void poll_button(void) {
@@ -282,6 +353,7 @@ int main(void) {
   signal(SIGINT, on_signal);
   signal(SIGTERM, on_signal);
   signal(SIGHUP, on_signal);
+  signal(SIGCHLD, SIG_IGN);  // the quit-game helper cleans up after itself
 
   FILE *f = fopen("/sys/module/spidev/parameters/bufsiz", "r");
   if (f) {
