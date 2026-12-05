@@ -12,6 +12,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -49,9 +50,6 @@ EXT_SYSTEM = {
     "pbp": "psx", "vec": "vectrex", "min": "pokemini", "int": "intellivision",
 }
 
-QUIT_GAME = "for p in $(pgrep -f '[r]uncommand.sh'); do pkill -TERM -P \"$p\"; done"
-
-
 def roms_owner():
     st = os.stat(ROMS)
     return st.st_uid, st.st_gid
@@ -81,6 +79,30 @@ def clean_name(name):
     if not name or name.startswith(".") or name in ("..",):
         return None
     return name
+
+
+SOUND_CARD = "wm8960soundcard"
+
+
+def get_volume():
+    """Speaker volume in percent, or None if the sound card isn't there."""
+    try:
+        out = subprocess.run(["amixer", "-c", SOUND_CARD, "sget", "Speaker"],
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             universal_newlines=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"\[(\d+)%\]", out)
+    return int(m.group(1)) if m else None
+
+
+def change_volume(step):
+    step = max(-100, min(100, step))
+    sign = "+" if step >= 0 else "-"
+    subprocess.call(["amixer", "-q", "-c", SOUND_CARD, "sset", "Speaker", "%d%%%s" % (abs(step), sign)],
+                    stderr=subprocess.DEVNULL)
+    subprocess.call(["alsactl", "store", SOUND_CARD], stderr=subprocess.DEVNULL)  # keep it after a reboot
+    return get_volume()
 
 
 def game_running():
@@ -318,6 +340,8 @@ class Handler(BaseHTTPRequestHandler):
                 "free": usage.free if usage else 0,
                 "gameRunning": game_running(),
             })
+        if path == "/api/volume":
+            return self._send(200, {"volume": get_volume()})
         if path == "/api/files":
             folder = system_path(self._query().get("system"))
             if not folder:
@@ -342,13 +366,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, {"error": "File not found"})
             os.remove(os.path.join(folder, name))
             return self._send(200, {"ok": True})
+        if path == "/api/volume":
+            try:
+                step = int(q.get("step", "0"))
+            except ValueError:
+                step = 0
+            vol = change_volume(step)
+            if vol is None:
+                return self._send(503, {"error": "No speaker found"})
+            return self._send(200, {"volume": vol})
         if path == "/api/refresh":
             if game_running():
                 return self._send(409, {"error": "Quit the game first"})
             restart_es()
-            return self._send(200, {"ok": True})
-        if path == "/api/quit":
-            subprocess.call(QUIT_GAME, shell=True)
             return self._send(200, {"ok": True})
         self._send(404, {"error": "Not found"})
 
@@ -476,13 +506,21 @@ PAGE = r"""<!doctype html>
   --text:#ebe8e1; --muted:#8b8881; --red:#e23b2e; --r:10px;
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+html{touch-action:manipulation}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
   font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 button{font:inherit;color:inherit}
 header{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line)}
 header h1{font:600 13px var(--mono);letter-spacing:.14em;text-transform:uppercase;margin:0;flex:1}
 header h1 i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red);margin-right:10px}
+.vol{display:flex;align-items:center;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:3px}
+.vol button{width:34px;height:30px;background:none;border:0;border-radius:7px;cursor:pointer;color:var(--text);font:600 17px var(--mono)}
+.vol button:active{background:var(--raised)}
+.vol span{min-width:52px;text-align:center;font:600 12px var(--mono);letter-spacing:.06em;color:var(--muted)}
+.vol[hidden]{display:none}
+@media(max-width:560px){header{padding:12px 12px;gap:8px}header h1 span{display:none}
+  .tabs button{padding:7px 10px}.vol span{min-width:44px}}
 .tabs{display:flex;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:3px}
 .tabs button{background:none;border:0;padding:7px 16px;border-radius:7px;cursor:pointer;color:var(--muted);
   font:600 12px var(--mono);letter-spacing:.08em;text-transform:uppercase}
@@ -531,7 +569,7 @@ select{flex:1;min-width:0}
 .head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:10px}
 
 /* controller */
-#pad{position:fixed;inset:0;top:57px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overflow:hidden}
+#pad{position:fixed;inset:0;top:63px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overflow:hidden}
 .pad{position:absolute;inset:0;display:grid;grid-template-columns:1fr auto 1fr;grid-template-rows:auto 1fr;
   padding:14px max(18px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));gap:10px}
 .shoulders{grid-column:1/4;display:flex;justify-content:space-between}
@@ -568,7 +606,8 @@ select{flex:1;min-width:0}
 </head>
 <body>
 <header>
-  <h1><i></i>RetroPie</h1>
+  <h1><i></i><span>RetroPie</span></h1>
+  <div class="vol" id="vol" hidden><button id="volDown" aria-label="Volume down">&minus;</button><span id="volLevel">VOL</span><button id="volUp" aria-label="Volume up">+</button></div>
   <div class="tabs"><button data-v="games" class="on">Games</button><button data-v="pad">Controller</button></div>
 </header>
 
@@ -612,7 +651,7 @@ select{flex:1;min-width:0}
     <div class="mid">
       <div class="status" id="status"><i></i>connecting</div>
       <div class="row"><div class="pill" data-k="select">Select</div><div class="pill" data-k="start">Start</div></div>
-      <div class="row"><div class="pill" data-k="hotkey">Hotkey</div><div class="pill" id="quit">Exit game</div></div>
+      <div class="row"><div class="pill" data-k="hotkey">Hotkey</div></div>
     </div>
     <div class="side">
       <div class="face">
@@ -774,11 +813,14 @@ function update(id,keys){
   if(keys.length) fingers.set(id,keys); else fingers.delete(id);
 }
 const area=$("#padArea");
+// No selecting, zooming or scrolling while playing (iOS ignores user-scalable=no).
+["touchstart","touchmove","touchend"].forEach(t=>area.addEventListener(t,e=>{ if(e.cancelable) e.preventDefault(); },{passive:false}));
+document.addEventListener("gesturestart",e=>e.preventDefault());
+document.addEventListener("dblclick",e=>e.preventDefault());
 area.addEventListener("contextmenu",e=>e.preventDefault());  // long-press shouldn't open a menu
 area.addEventListener("pointerdown",e=>{ e.preventDefault(); area.setPointerCapture(e.pointerId); update(e.pointerId,keysAt(e.clientX,e.clientY)); });
 area.addEventListener("pointermove",e=>{ if(fingers.has(e.pointerId)||e.buttons) update(e.pointerId,keysAt(e.clientX,e.clientY)); });
 ["pointerup","pointercancel"].forEach(t=>area.addEventListener(t,e=>update(e.pointerId,[])));
-$("#quit").addEventListener("pointerdown",async e=>{ e.stopPropagation(); await fetch("/api/quit",{method:"POST"}); toast("Leaving the game"); });
 
 // Keyboard: arrows, Z=B X=A A=Y S=X, Q=L W=R, Enter=Start, Shift=Select
 const KB={ArrowUp:"up",ArrowDown:"down",ArrowLeft:"left",ArrowRight:"right",KeyZ:"b",KeyX:"a",KeyA:"y",KeyS:"x",
@@ -786,7 +828,19 @@ const KB={ArrowUp:"up",ArrowDown:"down",ArrowLeft:"left",ArrowRight:"right",KeyZ
 addEventListener("keydown",e=>{ if($("#pad").classList.contains("on")&&KB[e.code]){ e.preventDefault(); press(KB[e.code]); } });
 addEventListener("keyup",e=>{ if(KB[e.code]) release(KB[e.code]); });
 
+// ---- volume
+function showVol(v){ if(v===null||v===undefined){ $("#vol").hidden=true; return; }
+  $("#vol").hidden=false; $("#volLevel").textContent="VOL "+v; }
+async function loadVol(){ try{ showVol((await (await fetch("/api/volume")).json()).volume); }catch(e){} }
+async function stepVol(n){
+  const r=await fetch("/api/volume?step="+n,{method:"POST"}); const d=await r.json();
+  if(r.ok) showVol(d.volume); else toast(d.error||"Couldn't change the volume");
+}
+$("#volDown").onclick=()=>stepVol(-5);
+$("#volUp").onclick=()=>stepVol(5);
+
 loadSystems();
+loadVol();
 </script>
 </body>
 </html>

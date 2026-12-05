@@ -37,6 +37,8 @@ sudo whisplay-rotate
 
 Each run turns the picture 90 degrees. To pick an exact rotation, use `sudo whisplay-rotate 0`, `90`, `180` or `270`. Switching between portrait and landscape reboots the Pi.
 
+Games are stretched to fill the whole screen. To keep a game's original shape instead, open the RetroArch menu (Hotkey + X) → Settings → Video → Scaling → Aspect Ratio.
+
 If you see glitches on the screen, set `WHISPLAY_SPI_HZ=62500000` in `/etc/default/whisplay-lcd`, then run `sudo systemctl restart whisplay-lcd`.
 
 ## Uninstall
