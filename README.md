@@ -27,7 +27,7 @@ sudo reboot
 Open `http://<pi-ip>:7077` on your phone or computer.
 
 - **Games:** drop game files in. They go to the right system folder by file type, or pick the system yourself. Restart EmulationStation from the page so they show up.
-- **Controller:** if you don't have a USB controller, use your phone sideways. Set it up once in EmulationStation: it asks on first boot, or go to Start → Configure Input and hold a button on the phone.
+- **Controller:** if you don't have a USB controller, use your phone sideways. It's already set up for EmulationStation and the emulators. Hotkey + Start quits a game.
 
 ## Rotate the screen
 

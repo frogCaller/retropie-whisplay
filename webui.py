@@ -175,6 +175,102 @@ class Gamepad:
 PAD = Gamepad()
 
 
+# ---------------------------------------------------------------- ready-made button layout
+# Written once at startup (before EmulationStation starts at boot) so the phone
+# controller works without "Configure Input". Existing layouts are never touched.
+
+ES_INPUT = os.environ.get("ES_INPUT_CFG",
+                          "/opt/retropie/configs/all/emulationstation/es_input.cfg")
+RA_JOYPADS = os.environ.get("RA_JOYPAD_DIR", "/opt/retropie/configs/all/retroarch-joypads")
+
+ES_CONFIG = """\t<inputConfig type="joystick" deviceName="Whisplay Web Controller" deviceGUID="03000000091200005057000001000000">
+\t\t<input name="a" type="button" id="0" value="1"/>
+\t\t<input name="b" type="button" id="1" value="1"/>
+\t\t<input name="x" type="button" id="2" value="1"/>
+\t\t<input name="y" type="button" id="3" value="1"/>
+\t\t<input name="leftshoulder" type="button" id="4" value="1"/>
+\t\t<input name="rightshoulder" type="button" id="5" value="1"/>
+\t\t<input name="select" type="button" id="6" value="1"/>
+\t\t<input name="start" type="button" id="7" value="1"/>
+\t\t<input name="hotkeyenable" type="button" id="8" value="1"/>
+\t\t<input name="up" type="hat" id="0" value="1"/>
+\t\t<input name="right" type="hat" id="0" value="2"/>
+\t\t<input name="down" type="hat" id="0" value="4"/>
+\t\t<input name="left" type="hat" id="0" value="8"/>
+\t</inputConfig>
+"""
+
+ES_NEW_FILE = """<?xml version="1.0"?>
+<inputList>
+\t<inputAction type="onfinish">
+\t\t<command>/opt/retropie/supplementary/emulationstation/scripts/inputconfiguration.sh</command>
+\t</inputAction>
+</inputList>
+"""
+
+# Same hotkey combos RetroPie sets up: Hotkey+Start quits, Hotkey+X opens the menu,
+# Hotkey+R/L save/load state, Hotkey+B resets.
+RA_CONFIG = """input_device = "Whisplay Web Controller"
+input_driver = "udev"
+input_vendor_id = "4617"
+input_product_id = "22352"
+input_a_btn = "0"
+input_b_btn = "1"
+input_x_btn = "2"
+input_y_btn = "3"
+input_l_btn = "4"
+input_r_btn = "5"
+input_select_btn = "6"
+input_start_btn = "7"
+input_enable_hotkey_btn = "8"
+input_up_btn = "h0up"
+input_down_btn = "h0down"
+input_left_btn = "h0left"
+input_right_btn = "h0right"
+input_exit_emulator_btn = "7"
+input_menu_toggle_btn = "2"
+input_save_state_btn = "5"
+input_load_state_btn = "4"
+input_reset_btn = "1"
+"""
+
+
+def preconfigure_controller():
+    try:
+        uid, gid = roms_owner()
+    except OSError:
+        return
+
+    # EmulationStation
+    es_dir = os.path.dirname(ES_INPUT)
+    if os.path.isdir(es_dir):
+        text = open(ES_INPUT).read() if os.path.isfile(ES_INPUT) else ES_NEW_FILE
+        if 'deviceName="Whisplay Web Controller"' not in text and "</inputList>" in text:
+            i = text.rindex("</inputList>")
+            text = text[:i] + ES_CONFIG + text[i:]
+            with open(ES_INPUT, "w") as f:
+                f.write(text)
+            os.chown(ES_INPUT, uid, gid)
+            print("Added the phone controller to EmulationStation's controller list", flush=True)
+
+    # RetroArch (emulators)
+    if os.path.isdir(RA_JOYPADS):
+        taken = False
+        for name in os.listdir(RA_JOYPADS):
+            try:
+                if '"Whisplay Web Controller"' in open(os.path.join(RA_JOYPADS, name)).read():
+                    taken = True
+                    break
+            except OSError:
+                pass
+        if not taken:
+            path = os.path.join(RA_JOYPADS, "WhisplayWebController.cfg")
+            with open(path, "w") as f:
+                f.write(RA_CONFIG)
+            os.chown(path, uid, gid)
+            print("Added the phone controller layout for the emulators", flush=True)
+
+
 # ---------------------------------------------------------------- web server
 
 class Handler(BaseHTTPRequestHandler):
@@ -698,6 +794,10 @@ loadSystems();
 
 
 def main():
+    try:
+        preconfigure_controller()
+    except Exception as e:
+        print("Couldn't write the controller layout: %s" % e, flush=True)
     try:
         PAD.open()
     except OSError as e:
