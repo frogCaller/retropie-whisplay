@@ -30,6 +30,8 @@ ROTATE_BIN=/usr/local/bin/whisplay-rotate
 AUDIO_BIN=/usr/local/bin/whisplay-audio-init
 STATE_DIR=/var/lib/whisplay-retropie
 ES_CFG=/opt/retropie/configs/all/emulationstation/es_settings.cfg
+RA_CFG=/opt/retropie/configs/all/retroarch.cfg
+RA_KEYS='aspect_ratio_index|custom_viewport_width|custom_viewport_height|custom_viewport_x|custom_viewport_y|video_scale_integer'
 WEBUI_DIR=/usr/local/lib/whisplay-retropie
 WEBUI_URL=https://raw.githubusercontent.com/frogcaller/retropie-whisplay/main/webui.py
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -68,6 +70,10 @@ if [ "$1" = "--uninstall" ]; then
     cp "$STATE_DIR/asound.conf" /etc/asound.conf
   elif [ -f "$STATE_DIR/no-asound.conf" ]; then
     rm -f /etc/asound.conf
+  fi
+  if [ -f "$STATE_DIR/retroarch-keys" ] && [ -f "$RA_CFG" ]; then
+    sed -i -E "/^($RA_KEYS) *=/d" "$RA_CFG"
+    cat "$STATE_DIR/retroarch-keys" >> "$RA_CFG"
   fi
   rm -rf "$STATE_DIR"
   say "Done. Reboot to finish: sudo reboot"
@@ -446,6 +452,13 @@ fi
 old_size=$(sed -n 's/^hdmi_cvt=\([0-9]* [0-9]*\) .*/\1/p' "$CONFIG" | tail -1)
 sed -i "s/^hdmi_cvt=[0-9]* [0-9]* /hdmi_cvt=$size /" "$CONFIG"
 
+# Games fill the whole screen: match RetroArch's picture size to the new shape.
+RA=/opt/retropie/configs/all/retroarch.cfg
+if [ -f "$RA" ]; then
+  sed -i -e "s/^custom_viewport_width *=.*/custom_viewport_width = \"${size% *}\"/" \
+         -e "s/^custom_viewport_height *=.*/custom_viewport_height = \"${size#* }\"/" "$RA"
+fi
+
 echo "Rotation: $cur -> $new"
 if [ "$old_size" = "$size" ]; then
   systemctl restart whisplay-lcd
@@ -586,6 +599,22 @@ if [ -f "$ES_CFG" ]; then
   sed -i '/name="AudioCard"/d;/name="AudioDevice"/d' "$ES_CFG"
   echo '<string name="AudioCard" value="default" />' >> "$ES_CFG"
   echo '<string name="AudioDevice" value="Speaker" />' >> "$ES_CFG"
+fi
+
+# Games fill the whole screen instead of keeping black bars. (Slightly stretched;
+# to keep the original shape, set Aspect Ratio back in the RetroArch menu.)
+if [ -f "$RA_CFG" ]; then
+  say "Making games fill the screen"
+  [ -f "$STATE_DIR/retroarch-keys" ] || grep -E "^($RA_KEYS) *=" "$RA_CFG" > "$STATE_DIR/retroarch-keys" || true
+  sed -i -E "/^($RA_KEYS) *=/d" "$RA_CFG"
+  cat >> "$RA_CFG" <<RA_EOF
+aspect_ratio_index = "23"
+custom_viewport_width = "$FB_W"
+custom_viewport_height = "$FB_H"
+custom_viewport_x = "0"
+custom_viewport_y = "0"
+video_scale_integer = "false"
+RA_EOF
 fi
 
 # ---------------------------------------------------------------- config.txt
