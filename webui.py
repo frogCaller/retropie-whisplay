@@ -112,7 +112,8 @@ DPAD = ("up", "down", "left", "right")
 
 
 class Gamepad:
-    """Created on first use, so people with a real controller keep it as player 1."""
+    """Created when the web UI starts at boot, before EmulationStation, so it gets
+    picked up. USB controllers are found earlier in boot and stay player 1."""
 
     NAME = b"Whisplay Web Controller"
 
@@ -305,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
 
         mine = set()
         try:
-            PAD.open()  # the virtual controller appears when the first phone connects
+            PAD.open()  # normally already created at startup
         except OSError as e:
             self._ws_send("error " + str(e))
         try:
@@ -434,7 +435,7 @@ select{flex:1;min-width:0}
 .head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:10px}
 
 /* controller */
-#pad{position:fixed;inset:0;top:57px;touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden}
+#pad{position:fixed;inset:0;top:57px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overflow:hidden}
 .pad{position:absolute;inset:0;display:grid;grid-template-columns:1fr auto 1fr;grid-template-rows:auto 1fr;
   padding:14px max(18px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));gap:10px}
 .shoulders{grid-column:1/4;display:flex;justify-content:space-between}
@@ -677,6 +678,7 @@ function update(id,keys){
   if(keys.length) fingers.set(id,keys); else fingers.delete(id);
 }
 const area=$("#padArea");
+area.addEventListener("contextmenu",e=>e.preventDefault());  // long-press shouldn't open a menu
 area.addEventListener("pointerdown",e=>{ e.preventDefault(); area.setPointerCapture(e.pointerId); update(e.pointerId,keysAt(e.clientX,e.clientY)); });
 area.addEventListener("pointermove",e=>{ if(fingers.has(e.pointerId)||e.buttons) update(e.pointerId,keysAt(e.clientX,e.clientY)); });
 ["pointerup","pointercancel"].forEach(t=>area.addEventListener(t,e=>update(e.pointerId,[])));
@@ -696,6 +698,10 @@ loadSystems();
 
 
 def main():
+    try:
+        PAD.open()
+    except OSError as e:
+        print("Phone controller unavailable: %s" % e, flush=True)
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     server.daemon_threads = True
     print("Whisplay web UI on port %d, roms in %s" % (PORT, ROMS), flush=True)
